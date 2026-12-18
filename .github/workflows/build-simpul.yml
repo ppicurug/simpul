@@ -1,0 +1,113 @@
+name: Build Simpul (Windows + Android)
+
+# Versi privat berbasis Syncthing: repo ini hanya berisi patch + workflow.
+# Inti Syncthing tidak di-fork (pin versi upstream resmi).
+# Jalankan manual dari tab Actions; artefak ada di halaman run.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android APK (arm64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Ambil Syncthing-Fork pada commit terkunci
+        uses: actions/checkout@v7
+        with:
+          repository: researchxxl/syncthing-android
+          ref: 4ef0b4cc9fc8ce35dfca3177898544f60900668b
+          path: app
+          submodules: true
+          persist-credentials: false
+      - name: Tempel patch Simpul
+        run: git -C app apply --whitespace=nowarn ../patches/android.patch
+      - name: Generate ikon Simpul
+        run: |
+          pip install --quiet pillow
+          python3 scripts/make_icons.py --android app/app/src/main/res
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Siapkan Android SDK + NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" "platforms;android-37" "build-tools;37.0.0"
+      - name: Siapkan keystore rilis (dari Secrets, bila ada)
+        env:
+          KEYSTORE_B64: ${{ secrets.SIMPUL_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/simpul-release.p12"
+            echo "SYNCTHING_RELEASE_STORE_FILE=$RUNNER_TEMP/simpul-release.p12" >> "$GITHUB_ENV"
+            echo "Keystore terpasang, APK akan ditandatangani."
+          else
+            echo "::warning::Secret SIMPUL_KEYSTORE_BASE64 belum ada, APK TIDAK ditandatangani."
+          fi
+      - name: Build APK release arm64
+        working-directory: app
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIMPUL_KEYSTORE_PASSWORD }}
+          SYNCTHING_RELEASE_KEY_ALIAS: simpul
+        run: |
+          unset ANDROID_NDK_HOME
+          git config --global --add safe.directory '*'
+          ./gradlew --no-daemon buildNative assembleRelease
+          ls -lh app/build/outputs/apk/release/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: simpul-android-apk
+          path: app/app/build/outputs/apk/release/*arm64*.apk
+          if-no-files-found: error
+
+  windows:
+    name: Windows x64 installer
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Ambil SyncTrayzor v2 pada commit terkunci
+        uses: actions/checkout@v7
+        with:
+          repository: GermanCoding/SyncTrayzor
+          ref: 7894a5605d67933827d7c71bff4f75860cd1c080
+          path: app
+          persist-credentials: false
+      - name: Tempel patch Simpul
+        shell: bash
+        run: git -C app apply --whitespace=nowarn ../patches/trayzor.patch
+      - name: Generate ikon Simpul
+        shell: bash
+        run: |
+          pip install --quiet pillow
+          python3 scripts/make_icons.py --windows app/src/SyncTrayzor/Icons
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - uses: arduino/setup-task@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build installer (inti Syncthing v2.2.0 resmi, checksum terverifikasi)
+        working-directory: app
+        run: task build-installer
+      - uses: actions/upload-artifact@v7
+        with:
+          name: simpul-windows-installer
+          path: app/release/SimpulSetup-x64.exe
+          if-no-files-found: error
