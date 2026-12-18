@@ -110,6 +110,29 @@ index 2789344..d804d80 100644
  
  #include "common.iss"
 \ No newline at end of file
+diff --git a/scripts/download-syncthing.ps1 b/scripts/download-syncthing.ps1
+index e5dd4ba..3dd50ef 100644
+--- a/scripts/download-syncthing.ps1
++++ b/scripts/download-syncthing.ps1
+@@ -34,7 +34,17 @@ if ($LASTEXITCODE -ne 0) {
+ if (!(Test-Path $outdir)) { New-Item -ItemType Directory -Path $outdir | Out-Null }
+ 
+ Write-Host "Extracting to $outdir..."
+-Expand-Archive -Path $zipPath -DestinationPath $outdir -Force
++# Expand-Archive -Force fails under Windows PowerShell 5.1 (powershell.exe):
++# it calls the 3-argument ZipFile.ExtractToDirectory overload, which only
++# exists in .NET Core. tar.exe (bundled with Windows 10+/Server 2019+)
++# extracts zip archives and overwrites existing files.
++tar.exe -xf $zipPath -C $outdir
++if ($LASTEXITCODE -ne 0) {
++    Write-Error "Extraction failed with exit code $LASTEXITCODE. Exiting."
++    Remove-Item $zipPath -Force
++    Remove-Item $sigPath -Force
++    exit $LASTEXITCODE
++}
+ 
+ # Optionally move binaries up from the nested folder
+ $extractedRoot = Join-Path $outdir "syncthing-windows-$arch-$Version"
 diff --git a/src/SyncTrayzor/App.Installed.config b/src/SyncTrayzor/App.Installed.config
 index b5d5eb8..7d70bd1 100644
 --- a/src/SyncTrayzor/App.Installed.config
