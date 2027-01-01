@@ -1,6 +1,6 @@
-name: Build Simpul (Windows + Android)
+name: Build Pairthing (Windows + Android)
 
-# Versi privat berbasis Syncthing: repo ini hanya berisi patch + workflow.
+# Pairthing berbasis Syncthing: repo ini hanya berisi patch + workflow.
 # Inti Syncthing tidak di-fork (pin versi upstream resmi).
 # Jalankan manual dari tab Actions; artefak ada di halaman run.
 
@@ -10,7 +10,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   android:
@@ -29,9 +29,9 @@ jobs:
           path: app
           submodules: true
           persist-credentials: false
-      - name: Tempel patch Simpul
+      - name: Tempel patch Pairthing
         run: git -C app apply --whitespace=nowarn ../patches/android.patch
-      - name: Generate ikon Simpul
+      - name: Generate ikon Pairthing
         run: |
           pip install --quiet pillow
           python3 scripts/make_icons.py --android app/app/src/main/res
@@ -70,7 +70,7 @@ jobs:
           ls -lh app/build/outputs/apk/release/
       - uses: actions/upload-artifact@v7
         with:
-          name: simpul-android-apk
+          name: pairthing-android-apk
           path: app/app/build/outputs/apk/release/*arm64*.apk
           if-no-files-found: error
 
@@ -89,10 +89,10 @@ jobs:
           ref: 7894a5605d67933827d7c71bff4f75860cd1c080
           path: app
           persist-credentials: false
-      - name: Tempel patch Simpul
+      - name: Tempel patch Pairthing
         shell: bash
         run: git -C app apply --whitespace=nowarn ../patches/trayzor.patch
-      - name: Generate ikon Simpul
+      - name: Generate ikon Pairthing
         shell: bash
         run: |
           pip install --quiet pillow
@@ -108,6 +108,26 @@ jobs:
         run: task build-installer
       - uses: actions/upload-artifact@v7
         with:
-          name: simpul-windows-installer
-          path: app/release/SimpulSetup-x64.exe
+          name: pairthing-windows-installer
+          path: app/release/PairthingSetup-x64.exe
           if-no-files-found: error
+
+  release:
+    name: Rilis Pairthing
+    needs: [android, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Buat rilis GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -lh dist
+          TAG="pairthing-${{ github.run_number }}"
+          gh release create "$TAG" dist/*.apk dist/*.exe \
+            --repo "${{ github.repository }}" \
+            --title "Pairthing build ${{ github.run_number }}" \
+            --notes "APK Android (arm64) + installer Windows x64. HP dan PC, foldernya sama — tanpa cloud, tanpa akun. Berbasis Syncthing-Fork (MPL-2.0) dan SyncTrayzor (MIT); inti Syncthing tidak di-fork."
