@@ -12,82 +12,1004 @@ index 152f245..a676fcd 100644
  tasks:
     download-syncthing:
 diff --git a/installer/common.iss b/installer/common.iss
-index 7360112..e34d3a3 100644
+index 7360112..5705554 100644
 --- a/installer/common.iss
 +++ b/installer/common.iss
-@@ -1,13 +1,13 @@
+@@ -1,496 +1,498 @@
 -#define AppExeName "SyncTrayzor.exe"
-+#define AppExeName "Simpul.exe"
- #define AppRoot ".."
- #define AppBin AppRoot + "\dist"
- #define AppSrc AppRoot + "\src\SyncTrayzor"
+-#define AppRoot ".."
+-#define AppBin AppRoot + "\dist"
+-#define AppSrc AppRoot + "\src\SyncTrayzor"
 -#define AppExe AppBin + "\SyncTrayzor.exe"
-+#define AppExe AppBin + "\Simpul.exe"
- #define AppName GetStringFileInfo(AppExe, "ProductName")
- #define AppVersion GetVersionNumbersString(AppExe)
+-#define AppName GetStringFileInfo(AppExe, "ProductName")
+-#define AppVersion GetVersionNumbersString(AppExe)
 -#define AppPublisher "SyncTrayzor"
 -#define AppURL "https://github.com/GermanCoding/SyncTrayzor"
 -#define AppDataFolder "SyncTrayzor"
-+#define AppPublisher "Simpul"
+-#define V1AppData   "{userappdata}\SyncTrayzor"
+-#define LegacyX86AppId "{c9bab27b-d754-4b62-ad8c-3509e1cac15c}"
+-#define BackupStamp "_v1_backup"
+-#define SyncthingFolder "Syncthing"
+-
+-[Setup]
+-AppId={{#AppId}
+-AppName={#AppName} ({#Arch})
+-AppVersion={#AppVersion}
+-VersionInfoVersion={#AppVersion}
+-;AppVerName={#AppName} {#AppVersion}
+-AppPublisher={#AppPublisher}
+-AppPublisherURL={#AppURL}
+-AppSupportURL={#AppURL}
+-AppUpdatesURL={#AppURL}
+-DefaultDirName={autopf}\{#AppName}
+-DefaultGroupName={#AppName}
+-AllowNoIcons=yes
+-OutputDir="..\release\"
+-OutputBaseFilename={#AppName}Setup-{#Arch}
+-SetupIconFile={#AppSrc}\Icons\default.ico
+-WizardSmallImageFile=icon.bmp
+-Compression=lzma2/max
+-;Compression=None
+-SolidCompression=yes
+-PrivilegesRequired=admin
+-PrivilegesRequiredOverridesAllowed=dialog
+-CloseApplications=yes
+-RestartApplications=no
+-; If we try and close CefSharp.BrowserSubprocess.exe we'll fail - it doesn't respond well
+-; However if we close *just* SyncTrayzor, that will take care of shutting down CefSharp and syncthing
+-CloseApplicationsFilter=SyncTrayzor.exe
+-TouchDate=current
+-WizardStyle=modern
+-; We do access user areas, but only as a best-effort attempt to clean up after ourselves
+-UsedUserAreasWarning=no
+-#if "x64" == Arch
+-ArchitecturesInstallIn64BitMode=x64os
+-ArchitecturesAllowed=x64os
+-#else
+-ArchitecturesInstallIn64BitMode=arm64
+-ArchitecturesAllowed=arm64
+-#endif
+-
+-[Languages]
+-Name: "english"; MessagesFile: "compiler:Default.isl"
+-
+-[Tasks]
+-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+-
+-[Dirs]
+-Name: "{userappdata}\{#AppDataFolder}"
+-
+-[Files]
+-Source: "{#AppBin}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+-
+-[Icons]
+-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"
+-Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
+-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
+-
+-[Run]
+-Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall; Parameters: {code:SyncTrayzorStartFlags}; Check: ShouldStartSyncTrayzor
+-
+-[Code]
+-// -------------------------------------------------------------------
+-// GLOBALS
+-// -------------------------------------------------------------------
+-var
+-  OldVersionDetected: Boolean;
+-  OldVersion      : string;
+-  OldUninstString    : string;
+-  OldInstallDir   : string;
+-  BackupDir       : string;
+-  BackupAutostartValue: string;
+-  BackupAutostartExists: Boolean;
+-
+-  InfoPage : TWizardPage;
+-  PgLabel : TNewStaticText;
+-  PgCheckbox : TNewCheckBox;
+-
+-// -------------------------------------------------------------------
+-// AUTOSTART REGISTRY BACKUP  ----------------------------------------
+-// -------------------------------------------------------------------
+-function BackupAutostartRegistry(): Boolean;
+-var
+-  RegValue: string;
+-begin
+-  Result := False;
+-  BackupAutostartExists := False;
+-  BackupAutostartValue := '';
+-
+-  if RegQueryStringValue(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'SyncTrayzor', RegValue) then
+-  begin
+-    BackupAutostartExists := True;
+-    BackupAutostartValue := RegValue;
+-    Result := True;
+-    Log('Backed up autostart registry: ' + RegValue);
+-  end
+-  else
+-  begin
+-    Log('No autostart registry entry found to backup');
+-  end;
+-end;
+-
+-procedure RestoreAutostartRegistry();
+-var
+-  NewValue: string;
+-  HasMinimized: Boolean;
+-begin
+-  if not BackupAutostartExists then
+-  begin
+-    Log('No autostart registry to restore');
+-    Exit;
+-  end;
+-
+-  // Check if the old value contained -minimized
+-  HasMinimized := Pos('-minimized', BackupAutostartValue) > 0;
+-
+-  // Build new registry value with current install path
+-  NewValue := '"' + ExpandConstant('{app}\{#AppExeName}') + '"';
+-  if HasMinimized then
+-    NewValue := NewValue + ' -minimized';
+-
+-  // Write the new autostart registry entry
+-  if RegWriteStringValue(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'SyncTrayzor', NewValue) then
+-  begin
+-    Log('Restored autostart registry: ' + NewValue);
+-  end
+-  else
+-  begin
+-    Log('Failed to restore autostart registry');
+-  end;
+-end;
+-
+-procedure BumpInstallCount;
+-var
+-  FileContents: AnsiString;
+-  InstallCount: integer;
+-begin
+-  { Increment the install count in InstallCount.txt if it exists, or create it with the contents '1' if it doesn't }
+-  if LoadStringFromFile(ExpandConstant('{app}\InstallCount.txt'), FileContents) then
+-  begin
+-    InstallCount := StrTointDef(Trim(string(FileContents)), 0) + 1;
+-  end
+-  else
+-  begin
+-    InstallCount := 1;
+-  end;
+-
+-  SaveStringToFile(ExpandConstant('{app}\InstallCount.txt'), IntToStr(InstallCount), False);
+-end;
+-
+-procedure CurStepChanged(CurStep: TSetupStep);
+-var
+-  FindRec: TFindRec;
+-  FolderPath: String;
+-  FilePath: String;
+-  ExeConfig: String;
+-begin
+-  if CurStep = ssInstall then
+-  begin
+-    BumpInstallCount();
+-
+-    { We might be being run from ProcessRunner.exe, *and* we might be trying to update it. Funsies. Let's rename it (which Windows lets us do) }
+-    DeleteFile(ExpandConstant('{app}\ProcessRunner.exe.old'));
+-    RenameFile(ExpandConstant('{app}\ProcessRunner.exe'), ExpandConstant('{app}\ProcessRunner.exe.old'));
+-
+-    Log(ExpandConstant('Looking for resource files in {app}\*'));
+-    { Remove resource files. This means that out-of-date languages will be removed, which (as a last-ditch resore) will alert maintainers that something's wrong }
+-    if FindFirst(ExpandConstant('{app}\*'), FindRec) then
+-    begin
+-      try
+-        repeat
+-          if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+-          begin
+-            FolderPath :=  ExpandConstant('{app}\') + FindRec.Name;
+-            FilePath := FolderPath + '\SyncTrayzor.resources.dll';
+-            if DeleteFile(FilePath) then
+-            begin
+-              Log('Deleted ' + FilePath);
+-              if DelTree(FolderPath, True, False, False) then
+-                Log('Deleted ' + FolderPath);
+-            end;
+-          end;
+-        until not FindNext(FindRec);
+-      finally
+-        FindClose(FindRec);
+-      end;
+-    end;
+-  end
+-  else if CurStep = ssPostInstall then
+-  begin
+-    if OldVersionDetected then
+-      RestoreAutostartRegistry();
+-    ExeConfig := ExpandConstant('{param:SyncTrayzorExeConfig}');
+-    if ExeConfig <> '' then
+-    begin
+-      if FileExists(ExeConfig) then
+-      begin
+-        CopyFile(ExeConfig, ExpandConstant('{app}\SyncTrayzor.dll.config'), false);
+-      end
+-      else
+-      begin
+-        MsgBox('Could not find SyncTrayzorExeConfig file: ' + ExeConfig + '. Using default.', mbError, MB_OK);
+-      end
+-    end
+-  end
+-end;
+-
+-function CmdLineParamGiven(const Value: String): Boolean;
+-var
+-  I: Integer;  
+-begin
+-  // Can't use {param}, as it doesn't match flags with no value
+-  Result := False;
+-  for I := 1 to ParamCount do
+-    if CompareText(ParamStr(I), Value) = 0 then
+-    begin
+-      Result := True;
+-      Exit;
+-    end;
+-end;
+-
+-function ShouldStartSyncTrayzor(): Boolean;
+-begin
+-  Result := (not WizardSilent()) or CmdLineParamGiven('/StartSyncTrayzor');
+-end;
+-
+-function SyncTrayzorStartFlags(param: String): String;
+-begin
+-   if WizardSilent() then begin
+-      Result := '-minimized'
+-   end else begin
+-      Result := ''
+-   end;
+-end;
+-
+-// From https://stackoverflow.com/a/14415103
+-function CmdLineParamExists(const Value: string): Boolean;
+-var
+-  I: Integer;
+-begin
+-  Result := False;
+-  for I := 1 to ParamCount do
+-    if CompareText(ParamStr(I), Value) = 0 then
+-    begin
+-      Result := True;
+-      Exit;
+-    end;
+-end;
+-
+-// We won't be able to find keys for users other than the one running the installer, but try and do
+-// a best-effort attempt to cleaning ourselves up.
+-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+-var
+-  keyValueNames: TArrayOfString;
+-  keyValue: String;
+-  i: Integer;
+-  mres : integer;
+-begin
+-  case CurUninstallStep of
+-      usPostUninstall:
+-        begin
+-            if CmdLineParamExists('/DELETEALL') then
+-              mres := IDYES
+-            else
+-              mres := SuppressibleMsgBox('Remove all syncthing configuration, metadata, folders, device ID? This cannot be undone.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO);
+-
+-            if mres = IDYES then
+-            begin
+-              DelTree(ExpandConstant('{userappdata}\{#AppDataFolder}'), True, True, True);
+-              DelTree(ExpandConstant('{localappdata}\{#AppDataFolder}'), True, True, True);
+-              DelTree(ExpandConstant('{localappdata}\{#SyncthingFolder}'), True, True, True);
+-            end;
+-       end;
+-   end;
+-  if CurUninstallStep = usPostUninstall then
+-  begin
+-    if RegGetValueNames(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', keyValueNames) then
+-    begin
+-      for i := 0 to GetArrayLength(keyValueNames)-1 do
+-      begin
+-        if Pos('SyncTrayzor', keyValueNames[i]) = 1 then
+-        begin
+-          if RegQueryStringValue(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', keyValueNames[i], keyValue) then
+-          begin
+-            if Pos(ExpandConstant('"{app}\{#AppExeName}"'), keyValue) = 1 then
+-            begin
+-              RegDeleteValue(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', keyValueNames[i]);
+-            end;
+-          end;
+-        end
+-      end;
+-    end;
+-  end;
+-end;
+-
+-// -------------------------------------------------------------------
+-// v1 DETECTION  -----------------------------------------------------
+-// -------------------------------------------------------------------
+-function DetectV1(): Boolean;
+-var
+-  RootKey, UninstPath: string;
+-  OldPackedVersion: Int64;
+-begin
+-  Result := False;
+-
+-  RootKey     := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\';
+-  UninstPath  := RootKey + '{#AppId}' + '_is1';
+-
+-  if RegQueryStringValue(HKLM, UninstPath, 'DisplayVersion', OldVersion) then
+-  begin
+-    if not StrToVersion(OldVersion, OldPackedVersion) then
+-      begin
+-        Log('Invalid version format: ' + OldVersion);
+-        Result := False;
+-        exit;
+-      end;
+-
+-    Result := ComparePackedVersion(OldPackedVersion, PackVersionComponents(2,0,0,0)) < 0;
+-    RegQueryStringValue(HKLM, UninstPath, 'QuietUninstallString', OldUninstString);
+-    RegQueryStringValue(HKLM, UninstPath, 'InstallLocation', OldInstallDir);
+-  end;
+-end;
+-
+-function EnsureNoLegacyX86(): Boolean;
+-var
+-  RootKey, UninstPath, OldInstallDirX86: string;
+-begin
+-  Result := True;
+-
+-  RootKey     := 'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\';
+-  UninstPath  := RootKey + '{#LegacyX86AppId}' + '_is1';
+-
+-  if RegQueryStringValue(HKLM, UninstPath, 'InstallLocation', OldInstallDirX86) then
+-  begin
+-     SuppressibleMsgBox('Found an old 32-bit version of SyncTrayzor already installed. You must uninstall it before installing the 64-bit version. Installed at: '+OldInstallDirX86, mbError, MB_OK, IDOK);
+-     Result := False;
+-  end;
+-end;
+-
+-function StopRunningSyncTrayzorProcesses(): Boolean;
+-var
+-  ResultCode: Integer;
+-begin
+-  Result := True;
+-
+-  if not Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM SyncTrayzor.exe /F /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+-  begin
+-    Log('Failed to launch taskkill for SyncTrayzor.exe processes; continuing setup');
+-  end
+-  else if ResultCode = 0 then
+-  begin
+-    Log('Requested termination of SyncTrayzor.exe processes');
+-  end
+-  else
+-  begin
+-    Log('taskkill exited with code ' + IntToStr(ResultCode) + '; continuing setup');
+-  end;
+-end;
+-
+-// -------------------------------------------------------------------
+-// APPDATA BACKUP  ----------------------------------------------------
+-// -------------------------------------------------------------------
+-procedure RecursiveCopy(const SrcDir, DstDir: string);
+-var
+-  FindRec: TFindRec;
+-begin
+-  if DirExists(SrcDir) then
+-  begin
+-    ForceDirectories(DstDir);
+-    if FindFirst(AddBackslash(SrcDir) + '*', FindRec) then
+-    begin
+-      try
+-        repeat
+-          if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+-          begin
+-            if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+-              RecursiveCopy(AddBackslash(SrcDir) + FindRec.Name,
+-                            AddBackslash(DstDir) + FindRec.Name)
+-            else
+-              CopyFile(AddBackslash(SrcDir) + FindRec.Name,
+-                       AddBackslash(DstDir) + FindRec.Name, False);
+-          end;
+-        until not FindNext(FindRec);
+-      finally
+-        FindClose(FindRec);
+-      end;
+-    end;
+-  end;
+-end;
+-
+-procedure BackupAppData();
+-begin
+-  BackupDir := ExpandConstant('{tmp}') + '\' + '{#AppId}' + '{#BackupStamp}';
+-  RecursiveCopy(ExpandConstant('{#V1AppData}'), BackupDir);
+-end;
+-
+-procedure RestoreAppData();
+-begin
+-  if DirExists(BackupDir) then
+-    RecursiveCopy(BackupDir, ExpandConstant('{#V1AppData}'));
+-end;
+-
+-// -------------------------------------------------------------------
+-// WIZARD EVENT HOOKS  ------------------------------------------------
+-// -------------------------------------------------------------------
+-function InitializeSetup(): Boolean;
+-begin
+-  Result := True;
+-
+-  if not EnsureNoLegacyX86() then
+-  begin
+-    Result := False;
+-  end;
+-end;
+-
+-procedure InitializeWizard();
+-begin
+-  OldVersionDetected := DetectV1();
+-  Log('SyncTrayzor v1 installed: ' + IntToStr(Integer(OldVersionDetected)));
+-
+-  if OldVersionDetected then
+-  begin
+-    // Extra page inserted between Welcome and License
+-    InfoPage := CreateCustomPage(wpWelcome, '{#AppName} upgrade',
+-      'A previous version of SyncTrayzor (' + OldVersion + ') was found. ' +
+-      'It will be removed automatically before the new version is installed.');
+-
+-    PgLabel := TNewStaticText.Create(InfoPage);
+-    PgLabel.Parent := InfoPage.Surface;
+-    PgLabel.Caption :=
+-      '• Your settings will be preserved unless you tick the box below.'#13#10 +
+-      '• If you decide to start fresh, SyncTrayzor will upgrade you to syncthing v2.'#13#10 +
+-      '• Please wait – the uninstaller may take a moment.';
+-
+-    PgCheckbox := TNewCheckBox.Create(InfoPage);
+-    PgCheckbox.Parent := InfoPage.Surface;
+-    PgCheckbox.Top := PgLabel.Top + PgLabel.Height + 8;
+-    PgCheckbox.Width := InfoPage.SurfaceWidth - 2 * PgCheckbox.Left;
+-    PgCheckbox.Caption := 'Start fresh - DELETE previous SyncTrayzor configuration and old syncthing.exe!';
+-    PgCheckbox.Checked := False;
+-  end;
+-end;
+-
+-function NextButtonClick(CurPageID: Integer): Boolean;
+-var
+-  ResultCode: Integer;
+-begin
+-  Result := True;  // allow page switch unless we veto
+-
+-  if Assigned(InfoPage) and (CurPageID = InfoPage.ID) and OldVersionDetected then
+-  begin
+-    // 1) Ensure SyncTrayzor is stopped (versions < 1.1.29 did not handle this gracefully)
+-    StopRunningSyncTrayzorProcesses();
+-    // 2) Backup
+-    if not PgCheckbox.Checked then
+-    begin
+-      BackupAppData();
+-      BackupAutostartRegistry();
+-    end;
+-    // 3) Run uninstaller
+-    if (Exec('>', OldUninstString, '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode)) then
+-    begin
+-      // 4) Restore
+-      if not PgCheckbox.Checked then
+-        RestoreAppData();
+-    end
+-    else
+-    begin
+-      MsgBox('Could not launch the previous uninstaller (' +
+-            OldUninstString + '): ' + SysErrorMessage(ResultCode) + '.'#13#10'Setup cannot continue.',
+-            mbError, MB_OK);
+-      Result := False;  // stay on page
+-    end;
+-  end;
+-end;
+-
+-[UninstallRun]
+-Filename: "{app}\SyncTrayzor.exe"; Parameters: "--shutdown"; RunOnceId: "ShutdownSyncTrayzor"; Flags: skipifdoesntexist
+-
+-[UninstallDelete]
+-Type: files; Name: "{app}\ProcessRunner.exe.old"
+-Type: files; Name: "{app}\InstallCount.txt"
+-
++#define AppExeName "Pairthing.exe"
++#define AppRoot ".."
++#define AppBin AppRoot + "\dist"
++#define AppSrc AppRoot + "\src\SyncTrayzor"
++#define AppExe AppBin + "\Pairthing.exe"
++#define AppName GetStringFileInfo(AppExe, "ProductName")
++#define AppVersion GetVersionNumbersString(AppExe)
++#define AppPublisher "Pairthing"
 +#define AppURL "https://github.com/ppicurug/simpul"
 +#define AppDataFolder "Simpul"
- #define V1AppData   "{userappdata}\SyncTrayzor"
- #define LegacyX86AppId "{c9bab27b-d754-4b62-ad8c-3509e1cac15c}"
- #define BackupStamp "_v1_backup"
-@@ -39,7 +39,7 @@ CloseApplications=yes
- RestartApplications=no
- ; If we try and close CefSharp.BrowserSubprocess.exe we'll fail - it doesn't respond well
- ; However if we close *just* SyncTrayzor, that will take care of shutting down CefSharp and syncthing
--CloseApplicationsFilter=SyncTrayzor.exe
-+CloseApplicationsFilter=Simpul.exe
- TouchDate=current
- WizardStyle=modern
- ; We do access user areas, but only as a best-effort attempt to clean up after ourselves
-@@ -100,7 +100,7 @@ begin
-   BackupAutostartExists := False;
-   BackupAutostartValue := '';
- 
--  if RegQueryStringValue(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'SyncTrayzor', RegValue) then
-+  if RegQueryStringValue(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'Simpul', RegValue) then
-   begin
-     BackupAutostartExists := True;
-     BackupAutostartValue := RegValue;
-@@ -133,7 +133,7 @@ begin
-     NewValue := NewValue + ' -minimized';
- 
-   // Write the new autostart registry entry
--  if RegWriteStringValue(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'SyncTrayzor', NewValue) then
-+  if RegWriteStringValue(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'Simpul', NewValue) then
-   begin
-     Log('Restored autostart registry: ' + NewValue);
-   end
-@@ -208,7 +208,7 @@ begin
-     begin
-       if FileExists(ExeConfig) then
-       begin
--        CopyFile(ExeConfig, ExpandConstant('{app}\SyncTrayzor.dll.config'), false);
-+        CopyFile(ExeConfig, ExpandConstant('{app}\Simpul.dll.config'), false);
-       end
-       else
-       begin
-@@ -356,7 +356,7 @@ var
- begin
-   Result := True;
- 
--  if not Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM SyncTrayzor.exe /F /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-+  if not Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM Simpul.exe /F /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-   begin
-     Log('Failed to launch taskkill for SyncTrayzor.exe processes; continuing setup');
-   end
-@@ -488,7 +488,7 @@ begin
- end;
- 
- [UninstallRun]
--Filename: "{app}\SyncTrayzor.exe"; Parameters: "--shutdown"; RunOnceId: "ShutdownSyncTrayzor"; Flags: skipifdoesntexist
-+Filename: "{app}\Simpul.exe"; Parameters: "--shutdown"; RunOnceId: "ShutdownSyncTrayzor"; Flags: skipifdoesntexist
- 
- [UninstallDelete]
- Type: files; Name: "{app}\ProcessRunner.exe.old"
++#define V1AppData   "{userappdata}\SyncTrayzor"
++#define LegacyX86AppId "{c9bab27b-d754-4b62-ad8c-3509e1cac15c}"
++#define BackupStamp "_v1_backup"
++#define SyncthingFolder "Syncthing"
++
++[Setup]
++AppId={{#AppId}
++AppName={#AppName} ({#Arch})
++AppVersion={#AppVersion}
++VersionInfoVersion={#AppVersion}
++;AppVerName={#AppName} {#AppVersion}
++AppPublisher={#AppPublisher}
++AppPublisherURL={#AppURL}
++AppSupportURL={#AppURL}
++AppUpdatesURL={#AppURL}
++DefaultDirName={autopf}\{#AppName}
++DefaultGroupName={#AppName}
++AllowNoIcons=yes
++OutputDir="..\release\"
++OutputBaseFilename={#AppName}Setup-{#Arch}
++SetupIconFile={#AppSrc}\Icons\default.ico
++WizardSmallImageFile=icon.bmp
++Compression=lzma2/max
++;Compression=None
++SolidCompression=yes
++PrivilegesRequired=admin
++PrivilegesRequiredOverridesAllowed=dialog
++CloseApplications=yes
++RestartApplications=no
++; If we try and close CefSharp.BrowserSubprocess.exe we'll fail - it doesn't respond well
++; However if we close *just* SyncTrayzor, that will take care of shutting down CefSharp and syncthing
++CloseApplicationsFilter=Pairthing.exe
++TouchDate=current
++WizardStyle=modern
++; We do access user areas, but only as a best-effort attempt to clean up after ourselves
++UsedUserAreasWarning=no
++#if "x64" == Arch
++ArchitecturesInstallIn64BitMode=x64os
++ArchitecturesAllowed=x64os
++#else
++ArchitecturesInstallIn64BitMode=arm64
++ArchitecturesAllowed=arm64
++#endif
++
++[Languages]
++Name: "english"; MessagesFile: "compiler:Default.isl"
++
++[Tasks]
++Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
++
++[Dirs]
++Name: "{userappdata}\{#AppDataFolder}"
++
++[Files]
++Source: "{#AppBin}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
++
++[Icons]
++Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"
++Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
++Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
++
++[Run]
++Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall; Parameters: {code:SyncTrayzorStartFlags}; Check: ShouldStartSyncTrayzor
++
++[Code]
++// -------------------------------------------------------------------
++// GLOBALS
++// -------------------------------------------------------------------
++var
++  OldVersionDetected: Boolean;
++  OldVersion      : string;
++  OldUninstString    : string;
++  OldInstallDir   : string;
++  BackupDir       : string;
++  BackupAutostartValue: string;
++  BackupAutostartExists: Boolean;
++
++  InfoPage : TWizardPage;
++  PgLabel : TNewStaticText;
++  PgCheckbox : TNewCheckBox;
++
++// -------------------------------------------------------------------
++// AUTOSTART REGISTRY BACKUP  ----------------------------------------
++// -------------------------------------------------------------------
++function BackupAutostartRegistry(): Boolean;
++var
++  RegValue: string;
++begin
++  Result := False;
++  BackupAutostartExists := False;
++  BackupAutostartValue := '';
++
++  if RegQueryStringValue(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'Pairthing', RegValue) or
++     RegQueryStringValue(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'Simpul', RegValue) then
++  begin
++    BackupAutostartExists := True;
++    BackupAutostartValue := RegValue;
++    Result := True;
++    Log('Backed up autostart registry: ' + RegValue);
++  end
++  else
++  begin
++    Log('No autostart registry entry found to backup');
++  end;
++end;
++
++procedure RestoreAutostartRegistry();
++var
++  NewValue: string;
++  HasMinimized: Boolean;
++begin
++  if not BackupAutostartExists then
++  begin
++    Log('No autostart registry to restore');
++    Exit;
++  end;
++
++  // Check if the old value contained -minimized
++  HasMinimized := Pos('-minimized', BackupAutostartValue) > 0;
++
++  // Build new registry value with current install path
++  NewValue := '"' + ExpandConstant('{app}\{#AppExeName}') + '"';
++  if HasMinimized then
++    NewValue := NewValue + ' -minimized';
++
++  // Write the new autostart registry entry
++  if RegWriteStringValue(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'Pairthing', NewValue) then
++  begin
++    RegDeleteValue(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'Simpul');
++    Log('Restored autostart registry: ' + NewValue);
++  end
++  else
++  begin
++    Log('Failed to restore autostart registry');
++  end;
++end;
++
++procedure BumpInstallCount;
++var
++  FileContents: AnsiString;
++  InstallCount: integer;
++begin
++  { Increment the install count in InstallCount.txt if it exists, or create it with the contents '1' if it doesn't }
++  if LoadStringFromFile(ExpandConstant('{app}\InstallCount.txt'), FileContents) then
++  begin
++    InstallCount := StrTointDef(Trim(string(FileContents)), 0) + 1;
++  end
++  else
++  begin
++    InstallCount := 1;
++  end;
++
++  SaveStringToFile(ExpandConstant('{app}\InstallCount.txt'), IntToStr(InstallCount), False);
++end;
++
++procedure CurStepChanged(CurStep: TSetupStep);
++var
++  FindRec: TFindRec;
++  FolderPath: String;
++  FilePath: String;
++  ExeConfig: String;
++begin
++  if CurStep = ssInstall then
++  begin
++    BumpInstallCount();
++
++    { We might be being run from ProcessRunner.exe, *and* we might be trying to update it. Funsies. Let's rename it (which Windows lets us do) }
++    DeleteFile(ExpandConstant('{app}\ProcessRunner.exe.old'));
++    RenameFile(ExpandConstant('{app}\ProcessRunner.exe'), ExpandConstant('{app}\ProcessRunner.exe.old'));
++
++    Log(ExpandConstant('Looking for resource files in {app}\*'));
++    { Remove resource files. This means that out-of-date languages will be removed, which (as a last-ditch resore) will alert maintainers that something's wrong }
++    if FindFirst(ExpandConstant('{app}\*'), FindRec) then
++    begin
++      try
++        repeat
++          if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and (FindRec.Name <> '.') and (FindRec.Name <> '..') then
++          begin
++            FolderPath :=  ExpandConstant('{app}\') + FindRec.Name;
++            FilePath := FolderPath + '\SyncTrayzor.resources.dll';
++            if DeleteFile(FilePath) then
++            begin
++              Log('Deleted ' + FilePath);
++              if DelTree(FolderPath, True, False, False) then
++                Log('Deleted ' + FolderPath);
++            end;
++          end;
++        until not FindNext(FindRec);
++      finally
++        FindClose(FindRec);
++      end;
++    end;
++  end
++  else if CurStep = ssPostInstall then
++  begin
++    if OldVersionDetected then
++      RestoreAutostartRegistry();
++    ExeConfig := ExpandConstant('{param:SyncTrayzorExeConfig}');
++    if ExeConfig <> '' then
++    begin
++      if FileExists(ExeConfig) then
++      begin
++        CopyFile(ExeConfig, ExpandConstant('{app}\Pairthing.dll.config'), false);
++      end
++      else
++      begin
++        MsgBox('Could not find SyncTrayzorExeConfig file: ' + ExeConfig + '. Using default.', mbError, MB_OK);
++      end
++    end
++  end
++end;
++
++function CmdLineParamGiven(const Value: String): Boolean;
++var
++  I: Integer;  
++begin
++  // Can't use {param}, as it doesn't match flags with no value
++  Result := False;
++  for I := 1 to ParamCount do
++    if CompareText(ParamStr(I), Value) = 0 then
++    begin
++      Result := True;
++      Exit;
++    end;
++end;
++
++function ShouldStartSyncTrayzor(): Boolean;
++begin
++  Result := (not WizardSilent()) or CmdLineParamGiven('/StartSyncTrayzor');
++end;
++
++function SyncTrayzorStartFlags(param: String): String;
++begin
++   if WizardSilent() then begin
++      Result := '-minimized'
++   end else begin
++      Result := ''
++   end;
++end;
++
++// From https://stackoverflow.com/a/14415103
++function CmdLineParamExists(const Value: string): Boolean;
++var
++  I: Integer;
++begin
++  Result := False;
++  for I := 1 to ParamCount do
++    if CompareText(ParamStr(I), Value) = 0 then
++    begin
++      Result := True;
++      Exit;
++    end;
++end;
++
++// We won't be able to find keys for users other than the one running the installer, but try and do
++// a best-effort attempt to cleaning ourselves up.
++procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
++var
++  keyValueNames: TArrayOfString;
++  keyValue: String;
++  i: Integer;
++  mres : integer;
++begin
++  case CurUninstallStep of
++      usPostUninstall:
++        begin
++            if CmdLineParamExists('/DELETEALL') then
++              mres := IDYES
++            else
++              mres := SuppressibleMsgBox('Remove all syncthing configuration, metadata, folders, device ID? This cannot be undone.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO);
++
++            if mres = IDYES then
++            begin
++              DelTree(ExpandConstant('{userappdata}\{#AppDataFolder}'), True, True, True);
++              DelTree(ExpandConstant('{localappdata}\{#AppDataFolder}'), True, True, True);
++              DelTree(ExpandConstant('{localappdata}\{#SyncthingFolder}'), True, True, True);
++            end;
++       end;
++   end;
++  if CurUninstallStep = usPostUninstall then
++  begin
++    if RegGetValueNames(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', keyValueNames) then
++    begin
++      for i := 0 to GetArrayLength(keyValueNames)-1 do
++      begin
++        if Pos('SyncTrayzor', keyValueNames[i]) = 1 then
++        begin
++          if RegQueryStringValue(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', keyValueNames[i], keyValue) then
++          begin
++            if Pos(ExpandConstant('"{app}\{#AppExeName}"'), keyValue) = 1 then
++            begin
++              RegDeleteValue(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', keyValueNames[i]);
++            end;
++          end;
++        end
++      end;
++    end;
++  end;
++end;
++
++// -------------------------------------------------------------------
++// v1 DETECTION  -----------------------------------------------------
++// -------------------------------------------------------------------
++function DetectV1(): Boolean;
++var
++  RootKey, UninstPath: string;
++  OldPackedVersion: Int64;
++begin
++  Result := False;
++
++  RootKey     := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\';
++  UninstPath  := RootKey + '{#AppId}' + '_is1';
++
++  if RegQueryStringValue(HKLM, UninstPath, 'DisplayVersion', OldVersion) then
++  begin
++    if not StrToVersion(OldVersion, OldPackedVersion) then
++      begin
++        Log('Invalid version format: ' + OldVersion);
++        Result := False;
++        exit;
++      end;
++
++    Result := ComparePackedVersion(OldPackedVersion, PackVersionComponents(2,0,0,0)) < 0;
++    RegQueryStringValue(HKLM, UninstPath, 'QuietUninstallString', OldUninstString);
++    RegQueryStringValue(HKLM, UninstPath, 'InstallLocation', OldInstallDir);
++  end;
++end;
++
++function EnsureNoLegacyX86(): Boolean;
++var
++  RootKey, UninstPath, OldInstallDirX86: string;
++begin
++  Result := True;
++
++  RootKey     := 'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\';
++  UninstPath  := RootKey + '{#LegacyX86AppId}' + '_is1';
++
++  if RegQueryStringValue(HKLM, UninstPath, 'InstallLocation', OldInstallDirX86) then
++  begin
++     SuppressibleMsgBox('Found an old 32-bit version of SyncTrayzor already installed. You must uninstall it before installing the 64-bit version. Installed at: '+OldInstallDirX86, mbError, MB_OK, IDOK);
++     Result := False;
++  end;
++end;
++
++function StopRunningSyncTrayzorProcesses(): Boolean;
++var
++  ResultCode: Integer;
++begin
++  Result := True;
++
++  if not Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM Pairthing.exe /F /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
++  begin
++    Log('Failed to launch taskkill for SyncTrayzor.exe processes; continuing setup');
++  end
++  else if ResultCode = 0 then
++  begin
++    Log('Requested termination of SyncTrayzor.exe processes');
++  end
++  else
++  begin
++    Log('taskkill exited with code ' + IntToStr(ResultCode) + '; continuing setup');
++  end;
++end;
++
++// -------------------------------------------------------------------
++// APPDATA BACKUP  ----------------------------------------------------
++// -------------------------------------------------------------------
++procedure RecursiveCopy(const SrcDir, DstDir: string);
++var
++  FindRec: TFindRec;
++begin
++  if DirExists(SrcDir) then
++  begin
++    ForceDirectories(DstDir);
++    if FindFirst(AddBackslash(SrcDir) + '*', FindRec) then
++    begin
++      try
++        repeat
++          if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
++          begin
++            if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
++              RecursiveCopy(AddBackslash(SrcDir) + FindRec.Name,
++                            AddBackslash(DstDir) + FindRec.Name)
++            else
++              CopyFile(AddBackslash(SrcDir) + FindRec.Name,
++                       AddBackslash(DstDir) + FindRec.Name, False);
++          end;
++        until not FindNext(FindRec);
++      finally
++        FindClose(FindRec);
++      end;
++    end;
++  end;
++end;
++
++procedure BackupAppData();
++begin
++  BackupDir := ExpandConstant('{tmp}') + '\' + '{#AppId}' + '{#BackupStamp}';
++  RecursiveCopy(ExpandConstant('{#V1AppData}'), BackupDir);
++end;
++
++procedure RestoreAppData();
++begin
++  if DirExists(BackupDir) then
++    RecursiveCopy(BackupDir, ExpandConstant('{#V1AppData}'));
++end;
++
++// -------------------------------------------------------------------
++// WIZARD EVENT HOOKS  ------------------------------------------------
++// -------------------------------------------------------------------
++function InitializeSetup(): Boolean;
++begin
++  Result := True;
++
++  if not EnsureNoLegacyX86() then
++  begin
++    Result := False;
++  end;
++end;
++
++procedure InitializeWizard();
++begin
++  OldVersionDetected := DetectV1();
++  Log('SyncTrayzor v1 installed: ' + IntToStr(Integer(OldVersionDetected)));
++
++  if OldVersionDetected then
++  begin
++    // Extra page inserted between Welcome and License
++    InfoPage := CreateCustomPage(wpWelcome, '{#AppName} upgrade',
++      'A previous version of SyncTrayzor (' + OldVersion + ') was found. ' +
++      'It will be removed automatically before the new version is installed.');
++
++    PgLabel := TNewStaticText.Create(InfoPage);
++    PgLabel.Parent := InfoPage.Surface;
++    PgLabel.Caption :=
++      '• Your settings will be preserved unless you tick the box below.'#13#10 +
++      '• If you decide to start fresh, SyncTrayzor will upgrade you to syncthing v2.'#13#10 +
++      '• Please wait – the uninstaller may take a moment.';
++
++    PgCheckbox := TNewCheckBox.Create(InfoPage);
++    PgCheckbox.Parent := InfoPage.Surface;
++    PgCheckbox.Top := PgLabel.Top + PgLabel.Height + 8;
++    PgCheckbox.Width := InfoPage.SurfaceWidth - 2 * PgCheckbox.Left;
++    PgCheckbox.Caption := 'Start fresh - DELETE previous SyncTrayzor configuration and old syncthing.exe!';
++    PgCheckbox.Checked := False;
++  end;
++end;
++
++function NextButtonClick(CurPageID: Integer): Boolean;
++var
++  ResultCode: Integer;
++begin
++  Result := True;  // allow page switch unless we veto
++
++  if Assigned(InfoPage) and (CurPageID = InfoPage.ID) and OldVersionDetected then
++  begin
++    // 1) Ensure SyncTrayzor is stopped (versions < 1.1.29 did not handle this gracefully)
++    StopRunningSyncTrayzorProcesses();
++    // 2) Backup
++    if not PgCheckbox.Checked then
++    begin
++      BackupAppData();
++      BackupAutostartRegistry();
++    end;
++    // 3) Run uninstaller
++    if (Exec('>', OldUninstString, '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode)) then
++    begin
++      // 4) Restore
++      if not PgCheckbox.Checked then
++        RestoreAppData();
++    end
++    else
++    begin
++      MsgBox('Could not launch the previous uninstaller (' +
++            OldUninstString + '): ' + SysErrorMessage(ResultCode) + '.'#13#10'Setup cannot continue.',
++            mbError, MB_OK);
++      Result := False;  // stay on page
++    end;
++  end;
++end;
++
++[UninstallRun]
++Filename: "{app}\Pairthing.exe"; Parameters: "--shutdown"; RunOnceId: "ShutdownSyncTrayzor"; Flags: skipifdoesntexist
++
++[UninstallDelete]
++Type: files; Name: "{app}\ProcessRunner.exe.old"
++Type: files; Name: "{app}\InstallCount.txt"
++
 diff --git a/installer/installer-arm64.iss b/installer/installer-arm64.iss
 index e56ec36..c04403f 100644
 --- a/installer/installer-arm64.iss
@@ -134,7 +1056,7 @@ index e5dd4ba..3dd50ef 100644
  # Optionally move binaries up from the nested folder
  $extractedRoot = Join-Path $outdir "syncthing-windows-$arch-$Version"
 diff --git a/src/SyncTrayzor/App.Installed.config b/src/SyncTrayzor/App.Installed.config
-index b5d5eb8..7d70bd1 100644
+index b5d5eb8..4494c4b 100644
 --- a/src/SyncTrayzor/App.Installed.config
 +++ b/src/SyncTrayzor/App.Installed.config
 @@ -1,26 +1,26 @@
@@ -143,7 +1065,7 @@ index b5d5eb8..7d70bd1 100644
  <configuration>
      <configSections>
 -      <section name="settings" type="SyncTrayzor.Services.Config.XmlConfigurationSection, SyncTrayzor" />
-+      <section name="settings" type="SyncTrayzor.Services.Config.XmlConfigurationSection, Simpul" />
++      <section name="settings" type="SyncTrayzor.Services.Config.XmlConfigurationSection, Pairthing" />
      </configSections>
  
      <settings>
@@ -188,7 +1110,7 @@ index b5d5eb8..7d70bd1 100644
          <UseComputerCulture>true</UseComputerCulture>
          <SyncthingConsoleHeight>100</SyncthingConsoleHeight>
 diff --git a/src/SyncTrayzor/App.Portable.config b/src/SyncTrayzor/App.Portable.config
-index d682a75..626470d 100644
+index d682a75..dbc939f 100644
 --- a/src/SyncTrayzor/App.Portable.config
 +++ b/src/SyncTrayzor/App.Portable.config
 @@ -1,15 +1,15 @@
@@ -197,7 +1119,7 @@ index d682a75..626470d 100644
  <configuration>
      <configSections>
 -      <section name="settings" type="SyncTrayzor.Services.Config.XmlConfigurationSection, SyncTrayzor" />
-+      <section name="settings" type="SyncTrayzor.Services.Config.XmlConfigurationSection, Simpul" />
++      <section name="settings" type="SyncTrayzor.Services.Config.XmlConfigurationSection, Pairthing" />
      </configSections>
  
      <settings>
@@ -226,7 +1148,7 @@ index d682a75..626470d 100644
          <UseComputerCulture>true</UseComputerCulture>
          <SyncthingConsoleHeight>100</SyncthingConsoleHeight>
 diff --git a/src/SyncTrayzor/NotifyIcon/TaskbarIconResources.xaml b/src/SyncTrayzor/NotifyIcon/TaskbarIconResources.xaml
-index be43fc2..89d52ac 100644
+index be43fc2..9cde1c3 100644
 --- a/src/SyncTrayzor/NotifyIcon/TaskbarIconResources.xaml
 +++ b/src/SyncTrayzor/NotifyIcon/TaskbarIconResources.xaml
 @@ -1,4 +1,4 @@
@@ -240,12 +1162,12 @@ index be43fc2..89d52ac 100644
                      MenuActivation="RightClick"
                      PopupActivation="None"
 -                    ToolTipText="SyncTrayzor"
-+                    ToolTipText="Simpul"
++                    ToolTipText="Pairthing"
                      >
          <tb:TaskbarIcon.Resources>
              <Storyboard x:Key="IconAnimation">
 diff --git a/src/SyncTrayzor/Pages/AboutView.xaml b/src/SyncTrayzor/Pages/AboutView.xaml
-index 8414af9..64bd202 100644
+index 8414af9..c48bd96 100644
 --- a/src/SyncTrayzor/Pages/AboutView.xaml
 +++ b/src/SyncTrayzor/Pages/AboutView.xaml
 @@ -1,4 +1,4 @@
@@ -259,12 +1181,12 @@ index 8414af9..64bd202 100644
      </Window.Resources>
      <DockPanel LastChildFill="False" Margin="10">
 -        <TextBlock DockPanel.Dock="Top" FontWeight="Bold" FontSize="25" HorizontalAlignment="Center" Margin="0,0,0,20">SyncTrayzor</TextBlock>
-+        <TextBlock DockPanel.Dock="Top" FontWeight="Bold" FontSize="25" HorizontalAlignment="Center" Margin="0,0,0,20">Simpul</TextBlock>
++        <TextBlock DockPanel.Dock="Top" FontWeight="Bold" FontSize="25" HorizontalAlignment="Center" Margin="0,0,0,20">Pairthing</TextBlock>
          <TextBlock DockPanel.Dock="Top" Margin="0,5" Text="{l:Loc AboutView_Version, ValueBinding={Binding Version}}"/>
          <TextBlock DockPanel.Dock="Top" Margin="0,5" Text="{l:Loc AboutView_SyncthingVersion, ValueBinding={Binding SyncthingVersion}}"/>
          <StackPanel DockPanel.Dock="Top" Orientation="Vertical" Margin="0,5"
 diff --git a/src/SyncTrayzor/Pages/ShellView.xaml b/src/SyncTrayzor/Pages/ShellView.xaml
-index 2e0e852..c58cdff 100644
+index 2e0e852..a189c46 100644
 --- a/src/SyncTrayzor/Pages/ShellView.xaml
 +++ b/src/SyncTrayzor/Pages/ShellView.xaml
 @@ -1,4 +1,4 @@
@@ -278,12 +1200,12 @@ index 2e0e852..c58cdff 100644
          Height="700" Width="1100"
          MinHeight="300" MinWidth="400"
 -        Title="SyncTrayzor">
-+        Title="Simpul">
++        Title="Pairthing">
      <i:Interaction.Behaviors>
          <xaml:WindowPlacementBehaviour Placement="{Binding Placement}"/>
          <xaml:ActivateBehaviour ActivateObservable="{Binding ActivateObservable}"/>
 diff --git a/src/SyncTrayzor/Pages/Tray/PopupViewModel.cs b/src/SyncTrayzor/Pages/Tray/PopupViewModel.cs
-index c851eb6..a74ebbb 100644
+index c851eb6..13214f2 100644
 --- a/src/SyncTrayzor/Pages/Tray/PopupViewModel.cs
 +++ b/src/SyncTrayzor/Pages/Tray/PopupViewModel.cs
 @@ -1,4 +1,4 @@
@@ -297,28 +1219,37 @@ index c851eb6..a74ebbb 100644
              FileTransfersViewModel.ConductWith(this);
  
 -            DisplayName = "SyncTrayzor";
-+            DisplayName = "Simpul";
++            DisplayName = "Pairthing";
  
              Activated += ViewModel_Activated;
              Deactivated += ViewModel_Deactivated;
 diff --git a/src/SyncTrayzor/Properties/Resources.id.resx b/src/SyncTrayzor/Properties/Resources.id.resx
-index e7b3fa0..a97f3b4 100644
+index e7b3fa0..27bc766 100644
 --- a/src/SyncTrayzor/Properties/Resources.id.resx
 +++ b/src/SyncTrayzor/Properties/Resources.id.resx
+@@ -59,7 +59,7 @@
+     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+   </resheader>
+   <data name="AboutView_CreatedByAuthor" xml:space="preserve">
+-    <value>Dibuat oleh Antony Male.</value>
++    <value>Pairthing berbasis SyncTrayzor oleh Antony Male.</value>
+   </data>
+   <data name="AboutView_DownloadNewVersion" xml:space="preserve">
+     <value>Buka Halaman Unduhan</value>
 @@ -137,13 +137,13 @@
      <value>'Jangan Ingatkan Lagi' akan mematikan pengingat untuk versi ini. Anda dapat menonaktifkan peringatan versi baru secara permanen dari halaman Pengaturan. Kunjungi Bantuan -&gt; Tentang untuk memeriksa versi baru secara manual.</value>
    </data>
    <data name="NewVersionAlertView_NewVersionAvailable" xml:space="preserve">
 -    <value>SyncTrayzor versi {0} tersedia!</value>
-+    <value>Simpul versi {0} tersedia!</value>
++    <value>Pairthing versi {0} tersedia!</value>
    </data>
    <data name="NewVersionAlertView_Title" xml:space="preserve">
 -    <value>Pembaruan SyncTrayzor Tersedia</value>
-+    <value>Pembaruan Simpul Tersedia</value>
++    <value>Pembaruan Pairthing Tersedia</value>
    </data>
    <data name="SettingsView_AlertOnNewVersion" xml:space="preserve">
 -    <value>Beri peringatan jika versi baru SyncTrayzor tersedia</value>
-+    <value>Beri peringatan jika versi baru Simpul tersedia</value>
++    <value>Beri peringatan jika versi baru Pairthing tersedia</value>
    </data>
    <data name="SettingsView_CloseToTray" xml:space="preserve">
      <value>Tutup ke baki sistem</value>
@@ -327,7 +1258,7 @@ index e7b3fa0..a97f3b4 100644
    </data>
    <data name="SettingsView_Section_SyncTrayzor" xml:space="preserve">
 -    <value>SyncTrayzor</value>
-+    <value>Simpul</value>
++    <value>Pairthing</value>
    </data>
    <data name="SettingsView_StartMinimized" xml:space="preserve">
      <value>Mulai Terminimalisasi</value>
@@ -336,18 +1267,18 @@ index e7b3fa0..a97f3b4 100644
    </data>
    <data name="SettingsView_StartOnLogin_PermissionDenied" xml:space="preserve">
 -    <value>Izin ditolak. Harap mulai SyncTrayzor sebagai Administrator untuk mengubah pengaturan ini.</value>
-+    <value>Izin ditolak. Harap mulai Simpul sebagai Administrator untuk mengubah pengaturan ini.</value>
++    <value>Izin ditolak. Harap mulai Pairthing sebagai Administrator untuk mengubah pengaturan ini.</value>
    </data>
    <data name="SettingsView_StartSyncthingAutomatically" xml:space="preserve">
 -    <value>Mulai Syncthing ketika SyncTrayzor dimulai</value>
-+    <value>Mulai Syncthing ketika Simpul dimulai</value>
++    <value>Mulai Syncthing ketika Pairthing dimulai</value>
    </data>
    <data name="SettingsView_SyncthingAddress" xml:space="preserve">
      <value>Alamat Dengar GUI:</value>
    </data>
    <data name="SettingsView_SyncthingAddress_ToolTip" xml:space="preserve">
 -    <value>SyncTrayzor menimpa "Alamat Dengar GUI" yang ditentukan dalam konfigurasi Syncthing. Namun, Anda dapat mengaturnya ke nilai apa pun yang Anda inginkan di sini.</value>
-+    <value>Simpul menimpa "Alamat Dengar GUI" yang ditentukan dalam konfigurasi Syncthing. Namun, Anda dapat mengaturnya ke nilai apa pun yang Anda inginkan di sini.</value>
++    <value>Pairthing menimpa "Alamat Dengar GUI" yang ditentukan dalam konfigurasi Syncthing. Namun, Anda dapat mengaturnya ke nilai apa pun yang Anda inginkan di sini.</value>
    </data>
    <data name="SettingsView_Title" xml:space="preserve">
      <value>Pengaturan</value>
@@ -356,7 +1287,7 @@ index e7b3fa0..a97f3b4 100644
    </data>
    <data name="Dialog_ConfirmKillAllProcesses_Message" xml:space="preserve">
 -    <value>Apakah Anda yakin ingin menghentikan paksa semua proses Syncthing, bahkan yang tidak dikelola oleh SyncTrayzor?
-+    <value>Apakah Anda yakin ingin menghentikan paksa semua proses Syncthing, bahkan yang tidak dikelola oleh Simpul?
++    <value>Apakah Anda yakin ingin menghentikan paksa semua proses Syncthing, bahkan yang tidak dikelola oleh Pairthing?
  
  Ini berisiko merusak basis data Syncthing. HANYA lakukan ini jika Anda tidak dapat memulai Syncthing karena proses Syncthing lain sedang berjalan.</value>
    </data>
@@ -365,7 +1296,7 @@ index e7b3fa0..a97f3b4 100644
  Harap baca log untuk menentukan penyebabnya.
  
 -Jika "FATAL: Cannot open database" muncul, harap tutup semua instans Syncthing lain yang terbuka. Jika SyncTrayzor sebelumnya mengalami crash, mungkin masih ada proses Syncthing zombie yang aktif. Harap gunakan opsi menu "Syncthing -&gt; Hentikan paksa semua proses Syncthing" untuk menghentikannya, lalu gunakan "Syncthing -&gt; Mulai" untuk memulai Syncthing kembali.</value>
-+Jika "FATAL: Cannot open database" muncul, harap tutup semua instans Syncthing lain yang terbuka. Jika Simpul sebelumnya mengalami crash, mungkin masih ada proses Syncthing zombie yang aktif. Harap gunakan opsi menu "Syncthing -&gt; Hentikan paksa semua proses Syncthing" untuk menghentikannya, lalu gunakan "Syncthing -&gt; Mulai" untuk memulai Syncthing kembali.</value>
++Jika "FATAL: Cannot open database" muncul, harap tutup semua instans Syncthing lain yang terbuka. Jika Pairthing sebelumnya mengalami crash, mungkin masih ada proses Syncthing zombie yang aktif. Harap gunakan opsi menu "Syncthing -&gt; Hentikan paksa semua proses Syncthing" untuk menghentikannya, lalu gunakan "Syncthing -&gt; Mulai" untuk memulai Syncthing kembali.</value>
    </data>
    <data name="Dialog_FailedToStartSyncthing_Title" xml:space="preserve">
      <value>Syncthing gagal dimulai</value>
@@ -374,7 +1305,7 @@ index e7b3fa0..a97f3b4 100644
    </data>
    <data name="ThirdPartyComponentsView_Intro" xml:space="preserve">
 -    <value>SyncTrayzor dibangun menggunakan banyak komponen sumber terbuka, dan tidak akan ada tanpa mereka.
-+    <value>Simpul dibangun menggunakan banyak komponen sumber terbuka, dan tidak akan ada tanpa mereka.
++    <value>Pairthing dibangun menggunakan banyak komponen sumber terbuka, dan tidak akan ada tanpa mereka.
  Detail setiap komponen, beserta teks lisensinya, ditampilkan di bawah.</value>
    </data>
    <data name="ThirdPartyComponentsView_Title" xml:space="preserve">
@@ -383,7 +1314,7 @@ index e7b3fa0..a97f3b4 100644
    </data>
    <data name="TrayIcon_Menu_Restore" xml:space="preserve">
 -    <value>Buka SyncTrayzor</value>
-+    <value>Buka Simpul</value>
++    <value>Buka Pairthing</value>
    </data>
    <data name="TrayIcon_Menu_Settings" xml:space="preserve">
      <value>Pengaturan</value>
@@ -392,7 +1323,7 @@ index e7b3fa0..a97f3b4 100644
    <data name="UnhandledExceptionView_IntroMessage" xml:space="preserve">
      <value>Ups! Terjadi kesalahan yang sangat fatal.
 -SyncTrayzor harus ditutup. Mohon maaf atas ketidaknyamanan ini</value>
-+Simpul harus ditutup. Mohon maaf atas ketidaknyamanan ini</value>
++Pairthing harus ditutup. Mohon maaf atas ketidaknyamanan ini</value>
    </data>
    <data name="UnhandledExceptionView_LogFileLocation_Description" xml:space="preserve">
      <value>Anda mungkin diminta untuk menyediakan file log.</value>
@@ -401,14 +1332,14 @@ index e7b3fa0..a97f3b4 100644
    </data>
    <data name="SettingsView_Tab_SyncTrayzor" xml:space="preserve">
 -    <value>SyncTrayzor</value>
-+    <value>Simpul</value>
++    <value>Pairthing</value>
    </data>
    <data name="SettingsView_SyncthingDenyUpgrade" xml:space="preserve">
      <value>Hentikan pembaruan otomatis Syncthing</value>
    </data>
    <data name="SettingsView_SyncthingDenyUpgrade_ToolTip" xml:space="preserve">
 -    <value>Hentikan Syncthing agar tidak memperbarui secara otomatis. Ini berguna jika versi baru Syncthing merusak kompatibilitas dengan SyncTrayzor. Anda perlu melakukan downgrade file syncthing.exe di folder konfigurasi SyncTrayzor</value>
-+    <value>Hentikan Syncthing agar tidak memperbarui secara otomatis. Ini berguna jika versi baru Syncthing merusak kompatibilitas dengan Simpul. Anda perlu melakukan downgrade file syncthing.exe di folder konfigurasi Simpul</value>
++    <value>Hentikan Syncthing agar tidak memperbarui secara otomatis. Ini berguna jika versi baru Syncthing merusak kompatibilitas dengan Pairthing. Anda perlu melakukan downgrade file syncthing.exe di folder konfigurasi Pairthing</value>
    </data>
    <data name="TrayIcon_Menu_OpenFolder" xml:space="preserve">
      <value>Buka Folder</value>
@@ -417,11 +1348,11 @@ index e7b3fa0..a97f3b4 100644
    </data>
    <data name="NewVersionInstalledView_Message" xml:space="preserve">
 -    <value>SyncTrayzor versi {0} berhasil dipasang.</value>
-+    <value>Simpul versi {0} berhasil dipasang.</value>
++    <value>Pairthing versi {0} berhasil dipasang.</value>
    </data>
    <data name="NewVersionInstalledView_Title" xml:space="preserve">
 -    <value>SyncTrayzor Diperbarui</value>
-+    <value>Simpul Diperbarui</value>
++    <value>Pairthing Diperbarui</value>
    </data>
    <data name="Dialog_SyncthingDidNotStart_Message" xml:space="preserve">
      <value>Tidak dapat memulai Syncthing: {0}. Silakan lihat keluaran konsol Syncthing untuk petunjuk.</value>
@@ -430,14 +1361,14 @@ index e7b3fa0..a97f3b4 100644
    </data>
    <data name="SettingsView_RestartSyncTrayzor_Message" xml:space="preserve">
 -    <value>Anda harus memulai ulang SyncTrayzor agar pengaturan ini berlaku.
-+    <value>Anda harus memulai ulang Simpul agar pengaturan ini berlaku.
++    <value>Anda harus memulai ulang Pairthing agar pengaturan ini berlaku.
  
 -Apakah Anda ingin memulai ulang SyncTrayzor sekarang?</value>
-+Apakah Anda ingin memulai ulang Simpul sekarang?</value>
++Apakah Anda ingin memulai ulang Pairthing sekarang?</value>
    </data>
    <data name="SettingsView_RestartSyncTrayzor_Title" xml:space="preserve">
 -    <value>Mulai Ulang SyncTrayzor?</value>
-+    <value>Mulai Ulang Simpul?</value>
++    <value>Mulai Ulang Pairthing?</value>
    </data>
    <data name="SettingsView_WatchedFolders_Header_Folder" xml:space="preserve">
      <value>Folder</value>
@@ -446,14 +1377,14 @@ index e7b3fa0..a97f3b4 100644
    </data>
    <data name="UnhandledExceptionView_LogFileLocation_Link" xml:space="preserve">
 -    <value>Anda dapat menemukan file log SyncTrayzor di sini.</value>
-+    <value>Anda dapat menemukan file log Simpul di sini.</value>
++    <value>Anda dapat menemukan file log Pairthing di sini.</value>
    </data>
    <data name="SettingsView_Logging_ShowSyncthingLog" xml:space="preserve">
      <value>Tampilkan File Log Syncthing</value>
    </data>
    <data name="SettingsView_Logging_ShowSyncTrayzorLog" xml:space="preserve">
 -    <value>Tampilkan File Log SyncTrayzor</value>
-+    <value>Tampilkan File Log Simpul</value>
++    <value>Tampilkan File Log Pairthing</value>
    </data>
    <data name="ConflictResolutionView_Button_Choose" xml:space="preserve">
      <value>Pilih</value>
@@ -462,7 +1393,7 @@ index e7b3fa0..a97f3b4 100644
    </data>
    <data name="SettingsView_Alerts_Description" xml:space="preserve">
 -    <value>Peringatan ditampilkan dalam bilah di bagian atas SyncTrayzor, dan menampilkan segitiga peringatan pada ikon baki sistem.</value>
-+    <value>Peringatan ditampilkan dalam bilah di bagian atas Simpul, dan menampilkan segitiga peringatan pada ikon baki sistem.</value>
++    <value>Peringatan ditampilkan dalam bilah di bagian atas Pairthing, dan menampilkan segitiga peringatan pada ikon baki sistem.</value>
    </data>
    <data name="SettingsView_EnableFailedTransferAlerts" xml:space="preserve">
      <value>Beri peringatan tentang transfer file yang gagal</value>
@@ -471,7 +1402,7 @@ index e7b3fa0..a97f3b4 100644
    </data>
    <data name="AboutView_Donate_Text" xml:space="preserve">
 -    <value>Merasa SyncTrayzor berguna?
-+    <value>Merasa Simpul berguna?
++    <value>Merasa Pairthing berguna?
  Silakan donasi untuk proyek Syncthing.</value>
    </data>
    <data name="ConflictResolutionView_DeleteToRecycleBin" xml:space="preserve">
@@ -480,14 +1411,14 @@ index e7b3fa0..a97f3b4 100644
    </data>
    <data name="TrayIcon_Balloon_DeviceRejected_Message" xml:space="preserve">
 -    <value>Perangkat {0} ({1}) ingin terhubung. Buka SyncTrayzor untuk menambahkan perangkat baru</value>
-+    <value>Perangkat {0} ({1}) ingin terhubung. Buka Simpul untuk menambahkan perangkat baru</value>
++    <value>Perangkat {0} ({1}) ingin terhubung. Buka Pairthing untuk menambahkan perangkat baru</value>
    </data>
    <data name="TrayIcon_Balloon_DeviceRejected_Title" xml:space="preserve">
      <value>Hubungkan perangkat?</value>
    </data>
    <data name="TrayIcon_Balloon_FolderRejected_Message" xml:space="preserve">
 -    <value>{0} ingin berbagi folder {1}. Buka SyncTrayzor untuk menambahkan folder baru</value>
-+    <value>{0} ingin berbagi folder {1}. Buka Simpul untuk menambahkan folder baru</value>
++    <value>{0} ingin berbagi folder {1}. Buka Pairthing untuk menambahkan folder baru</value>
    </data>
    <data name="TrayIcon_Balloon_FolderRejected_Title" xml:space="preserve">
      <value>Bagikan folder?</value>
@@ -496,30 +1427,39 @@ index e7b3fa0..a97f3b4 100644
    </data>
    <data name="SettingsView_WatchedFolderEnabledInSyncthing" xml:space="preserve">
 -    <value>Anda telah mengaktifkan pemantau sistem file untuk satu atau lebih folder di Syncthing, sehingga pemantau terkait di SyncTrayzor telah dinonaktifkan.</value>
-+    <value>Anda telah mengaktifkan pemantau sistem file untuk satu atau lebih folder di Syncthing, sehingga pemantau terkait di Simpul telah dinonaktifkan.</value>
++    <value>Anda telah mengaktifkan pemantau sistem file untuk satu atau lebih folder di Syncthing, sehingga pemantau terkait di Pairthing telah dinonaktifkan.</value>
    </data>
    <data name="SettingsView_WatchedFolderEnabledInSyncthing_Note" xml:space="preserve">
      <value>Catatan:</value>
 diff --git a/src/SyncTrayzor/Properties/Resources.resx b/src/SyncTrayzor/Properties/Resources.resx
-index b9d3c24..f657b1c 100644
+index b9d3c24..d96ef96 100644
 --- a/src/SyncTrayzor/Properties/Resources.resx
 +++ b/src/SyncTrayzor/Properties/Resources.resx
+@@ -118,7 +118,7 @@
+     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+   </resheader>
+   <data name="AboutView_CreatedByAuthor" xml:space="preserve">
+-    <value>Created by Antony Male.</value>
++    <value>Pairthing is based on SyncTrayzor by Antony Male.</value>
+   </data>
+   <data name="AboutView_DownloadNewVersion" xml:space="preserve">
+     <value>Open Download Page</value>
 @@ -210,15 +210,15 @@
      <comment>When a new version is available, the user receives a prompt. This message tells the user how to permanently disable new version prompts. 'The Settings page' corresponds to ShellView_Menu_File. 'Help -&gt;About' corresponds to ShellView_Menu_Help_About.</comment>
    </data>
    <data name="NewVersionAlertView_NewVersionAvailable" xml:space="preserve">
 -    <value>SyncTrayzor version {0} is available!</value>
-+    <value>Simpul version {0} is available!</value>
++    <value>Pairthing version {0} is available!</value>
      <comment>When a new version is available, the user receives a prompt. This text appears at the top of that prompt</comment>
    </data>
    <data name="NewVersionAlertView_Title" xml:space="preserve">
 -    <value>SyncTrayzor Update Available</value>
-+    <value>Simpul Update Available</value>
++    <value>Pairthing Update Available</value>
      <comment>When a new version is available, the user receives a prompt. This is the title of that prompt.</comment>
    </data>
    <data name="SettingsView_AlertOnNewVersion" xml:space="preserve">
 -    <value>Alert if a new version of SyncTrayzor is available</value>
-+    <value>Alert if a new version of Simpul is available</value>
++    <value>Alert if a new version of Pairthing is available</value>
    </data>
    <data name="SettingsView_CloseToTray" xml:space="preserve">
      <value>Close to tray</value>
@@ -528,7 +1468,7 @@ index b9d3c24..f657b1c 100644
    </data>
    <data name="SettingsView_Section_SyncTrayzor" xml:space="preserve">
 -    <value>SyncTrayzor</value>
-+    <value>Simpul</value>
++    <value>Pairthing</value>
      <comment>Section header for settings to do with configuring SyncTrayzor</comment>
    </data>
    <data name="SettingsView_StartMinimized" xml:space="preserve">
@@ -537,12 +1477,12 @@ index b9d3c24..f657b1c 100644
    </data>
    <data name="SettingsView_StartOnLogin_PermissionDenied" xml:space="preserve">
 -    <value>Permission denied. Please start SyncTrayzor as an Administrator to change these settings.</value>
-+    <value>Permission denied. Please start Simpul as an Administrator to change these settings.</value>
++    <value>Permission denied. Please start Pairthing as an Administrator to change these settings.</value>
      <comment>Message displayed instead of SettingsView_StartOnLogin SettingsView_StartMinimized when the user doesn't have permission to edit the registry</comment>
    </data>
    <data name="SettingsView_StartSyncthingAutomatically" xml:space="preserve">
 -    <value>Start Syncthing when SyncTrayzor starts</value>
-+    <value>Start Syncthing when Simpul starts</value>
++    <value>Start Syncthing when Pairthing starts</value>
      <comment>Setting allowing the user to specify that Syncthing should be start automatically when SyncTrayzor starts</comment>
    </data>
    <data name="SettingsView_SyncthingAddress" xml:space="preserve">
@@ -550,7 +1490,7 @@ index b9d3c24..f657b1c 100644
    </data>
    <data name="SettingsView_SyncthingAddress_ToolTip" xml:space="preserve">
 -    <value>SyncTrayzor overrides the "GUI Listen Address" specified in Syncthing's configuration. However, you can set it to whatever value you like here.</value>
-+    <value>Simpul overrides the "GUI Listen Address" specified in Syncthing's configuration. However, you can set it to whatever value you like here.</value>
++    <value>Pairthing overrides the "GUI Listen Address" specified in Syncthing's configuration. However, you can set it to whatever value you like here.</value>
      <comment>ToolTip shown when a user hovers over the SettingsView_SyncthingAddress text input. This shows more information on the input.</comment>
    </data>
    <data name="SettingsView_Title" xml:space="preserve">
@@ -559,7 +1499,7 @@ index b9d3c24..f657b1c 100644
    </data>
    <data name="Dialog_ConfirmKillAllProcesses_Message" xml:space="preserve">
 -    <value>Are you sure you want to kill all Syncthing processes, even those not managed by SyncTrayzor?
-+    <value>Are you sure you want to kill all Syncthing processes, even those not managed by Simpul?
++    <value>Are you sure you want to kill all Syncthing processes, even those not managed by Pairthing?
  
  This risks corrupting Syncthing's database. ONLY do this if you are unable to start Syncthing because another Syncthing process is currently running.</value>
      <comment>Body for the dialog show when the user clicks on ShellView_Menu_Syncthing_KillAll</comment>
@@ -568,7 +1508,7 @@ index b9d3c24..f657b1c 100644
  Please read the log to determine the cause.
  
 -If "FATAL: Cannot open database" appears, please close any other open instances of Syncthing. If SyncTrayzor crashed previously, there may still be zombie Syncthing processes alive. Please use the menu option "Syncthing -&gt; Kill all Syncthing processes" to stop them, then use "Syncthing -&gt; Start" to start Syncthing again.</value>
-+If "FATAL: Cannot open database" appears, please close any other open instances of Syncthing. If Simpul crashed previously, there may still be zombie Syncthing processes alive. Please use the menu option "Syncthing -&gt; Kill all Syncthing processes" to stop them, then use "Syncthing -&gt; Start" to start Syncthing again.</value>
++If "FATAL: Cannot open database" appears, please close any other open instances of Syncthing. If Pairthing crashed previously, there may still be zombie Syncthing processes alive. Please use the menu option "Syncthing -&gt; Kill all Syncthing processes" to stop them, then use "Syncthing -&gt; Start" to start Syncthing again.</value>
      <comment>Content of the dialog shown when Syncthing couldn't be started (and exited with an error). Instructs the user on how to proceed.
  
  "FATAL: Cannot Open Database" should remain in English
@@ -577,7 +1517,7 @@ index b9d3c24..f657b1c 100644
    </data>
    <data name="ThirdPartyComponentsView_Intro" xml:space="preserve">
 -    <value>SyncTrayzor is built using many open-source components, and would not exist without them.
-+    <value>Simpul is built using many open-source components, and would not exist without them.
++    <value>Pairthing is built using many open-source components, and would not exist without them.
  Details on each component, and its license text, are shown below.</value>
    </data>
    <data name="ThirdPartyComponentsView_Title" xml:space="preserve">
@@ -586,7 +1526,7 @@ index b9d3c24..f657b1c 100644
    </data>
    <data name="TrayIcon_Menu_Restore" xml:space="preserve">
 -    <value>Open SyncTrayzor</value>
-+    <value>Open Simpul</value>
++    <value>Open Pairthing</value>
      <comment>Menu option available when right-clicking the tray icon. Instructs SyncTrayzor to restore itself from the tray, and be visible to the user</comment>
    </data>
    <data name="TrayIcon_Menu_Settings" xml:space="preserve">
@@ -595,7 +1535,7 @@ index b9d3c24..f657b1c 100644
    <data name="UnhandledExceptionView_IntroMessage" xml:space="preserve">
      <value>Oops! Something went badly wrong.
 -SyncTrayzor is going to have to close. Sorry about that</value>
-+Simpul is going to have to close. Sorry about that</value>
++Pairthing is going to have to close. Sorry about that</value>
    </data>
    <data name="UnhandledExceptionView_LogFileLocation_Description" xml:space="preserve">
      <value>You may be asked to provide a log file.</value>
@@ -604,7 +1544,7 @@ index b9d3c24..f657b1c 100644
    </data>
    <data name="SettingsView_Tab_SyncTrayzor" xml:space="preserve">
 -    <value>SyncTrayzor</value>
-+    <value>Simpul</value>
++    <value>Pairthing</value>
      <comment>'SyncTrayzor' settings tab</comment>
    </data>
    <data name="SettingsView_SyncthingDenyUpgrade" xml:space="preserve">
@@ -612,7 +1552,7 @@ index b9d3c24..f657b1c 100644
    </data>
    <data name="SettingsView_SyncthingDenyUpgrade_ToolTip" xml:space="preserve">
 -    <value>Stop Syncthing from auto-upgrading. This is useful if a new version of Syncthing breaks compatibility with SyncTrayzor. You will need to downgrade the syncthing.exe file in SyncTrayzor's config folder</value>
-+    <value>Stop Syncthing from auto-upgrading. This is useful if a new version of Syncthing breaks compatibility with Simpul. You will need to downgrade the syncthing.exe file in Simpul's config folder</value>
++    <value>Stop Syncthing from auto-upgrading. This is useful if a new version of Syncthing breaks compatibility with Pairthing. You will need to downgrade the syncthing.exe file in Pairthing's config folder</value>
    </data>
    <data name="TrayIcon_Menu_OpenFolder" xml:space="preserve">
      <value>Open Folder</value>
@@ -621,11 +1561,11 @@ index b9d3c24..f657b1c 100644
    </data>
    <data name="NewVersionInstalledView_Message" xml:space="preserve">
 -    <value>SyncTrayzor version {0} was successfully installed.</value>
-+    <value>Simpul version {0} was successfully installed.</value>
++    <value>Pairthing version {0} was successfully installed.</value>
    </data>
    <data name="NewVersionInstalledView_Title" xml:space="preserve">
 -    <value>SyncTrayzor Updated</value>
-+    <value>Simpul Updated</value>
++    <value>Pairthing Updated</value>
    </data>
    <data name="Dialog_SyncthingDidNotStart_Message" xml:space="preserve">
      <value>Unable to start Syncthing: {0}. Please see Syncthing's console output for clues.</value>
@@ -634,14 +1574,14 @@ index b9d3c24..f657b1c 100644
    </data>
    <data name="SettingsView_RestartSyncTrayzor_Message" xml:space="preserve">
 -    <value>You must restart SyncTrayzor for these settings to take effect.
-+    <value>You must restart Simpul for these settings to take effect.
++    <value>You must restart Pairthing for these settings to take effect.
  
 -Do you want to restart SyncTrayzor now?</value>
-+Do you want to restart Simpul now?</value>
++Do you want to restart Pairthing now?</value>
    </data>
    <data name="SettingsView_RestartSyncTrayzor_Title" xml:space="preserve">
 -    <value>Restart SyncTrayzor?</value>
-+    <value>Restart Simpul?</value>
++    <value>Restart Pairthing?</value>
    </data>
    <data name="SettingsView_WatchedFolders_Header_Folder" xml:space="preserve">
      <value>Folder</value>
@@ -650,7 +1590,7 @@ index b9d3c24..f657b1c 100644
    </data>
    <data name="UnhandledExceptionView_LogFileLocation_Link" xml:space="preserve">
 -    <value>You can find SyncTrayzor's log file here.</value>
-+    <value>You can find Simpul's log file here.</value>
++    <value>You can find Pairthing's log file here.</value>
      <comment>Clickable text to open the location of the log file</comment>
    </data>
    <data name="SettingsView_Logging_ShowSyncthingLog" xml:space="preserve">
@@ -659,7 +1599,7 @@ index b9d3c24..f657b1c 100644
    </data>
    <data name="SettingsView_Logging_ShowSyncTrayzorLog" xml:space="preserve">
 -    <value>Show SyncTrayzor Log File</value>
-+    <value>Show Simpul Log File</value>
++    <value>Show Pairthing Log File</value>
      <comment>Text on button which will open Explorer at the location of SyncTrayzor's log file</comment>
    </data>
    <data name="ConflictResolutionView_Button_Choose" xml:space="preserve">
@@ -668,7 +1608,7 @@ index b9d3c24..f657b1c 100644
    </data>
    <data name="SettingsView_Alerts_Description" xml:space="preserve">
 -    <value>Alerts are shown in a bar at the top of SyncTrayzor, and show a warning triangle on the tray icon.</value>
-+    <value>Alerts are shown in a bar at the top of Simpul, and show a warning triangle on the tray icon.</value>
++    <value>Alerts are shown in a bar at the top of Pairthing, and show a warning triangle on the tray icon.</value>
    </data>
    <data name="SettingsView_EnableFailedTransferAlerts" xml:space="preserve">
      <value>Alert of failed file transfers</value>
@@ -677,7 +1617,7 @@ index b9d3c24..f657b1c 100644
    </data>
    <data name="AboutView_Donate_Text" xml:space="preserve">
 -    <value>Find SyncTrayzor useful?
-+    <value>Find Simpul useful?
++    <value>Find Pairthing useful?
  Please donate to the syncthing project.</value>
    </data>
    <data name="ConflictResolutionView_DeleteToRecycleBin" xml:space="preserve">
@@ -686,7 +1626,7 @@ index b9d3c24..f657b1c 100644
    </data>
    <data name="TrayIcon_Balloon_DeviceRejected_Message" xml:space="preserve">
 -    <value>Device {0} ({1}) wants to connect. Open SyncTrayzor to add new device</value>
-+    <value>Device {0} ({1}) wants to connect. Open Simpul to add new device</value>
++    <value>Device {0} ({1}) wants to connect. Open Pairthing to add new device</value>
      <comment>Balloon shown when device is rejected.
  {0}: Device ID
  {1}: Device Address</comment>
@@ -695,7 +1635,7 @@ index b9d3c24..f657b1c 100644
    </data>
    <data name="TrayIcon_Balloon_FolderRejected_Message" xml:space="preserve">
 -    <value>{0} wants to share folder {1}. Open SyncTrayzor to add new folder</value>
-+    <value>{0} wants to share folder {1}. Open Simpul to add new folder</value>
++    <value>{0} wants to share folder {1}. Open Pairthing to add new folder</value>
      <comment>Balloon shown when folder is rejected.
  {0}: Device name
  {1}: Folder ID</comment>
@@ -704,7 +1644,7 @@ index b9d3c24..f657b1c 100644
    </data>
    <data name="SettingsView_WatchedFolderEnabledInSyncthing" xml:space="preserve">
 -    <value>You have enabled filesystem watchers for one or more folders in Syncthing, and so the corresponding watchers in SyncTrayzor have been disabled.</value>
-+    <value>You have enabled filesystem watchers for one or more folders in Syncthing, and so the corresponding watchers in Simpul have been disabled.</value>
++    <value>You have enabled filesystem watchers for one or more folders in Syncthing, and so the corresponding watchers in Pairthing have been disabled.</value>
      <comment>Text shown below the list of folders in the settings if the filesystem watcher for one or more folders has been enabled in Syncthing, meaning that SyncTrayzor's filesystem watcher for the corresponding folder(s) will be disabled</comment>
    </data>
    <data name="SettingsView_WatchedFolderEnabledInSyncthing_Note" xml:space="preserve">
@@ -713,17 +1653,17 @@ index b9d3c24..f657b1c 100644
    </data>
    <data name="ViewerView_CefCacheLocked" xml:space="preserve">
 -    <value>SyncTrayzor detected that another instance is currently running using the same configuration. Please stop any other SyncTrayzor instances, or restart your system to close them.</value>
-+    <value>Simpul detected that another instance is currently running using the same configuration. Please stop any other Simpul instances, or restart your system to close them.</value>
++    <value>Pairthing detected that another instance is currently running using the same configuration. Please stop any other Pairthing instances, or restart your system to close them.</value>
      <comment>Shown when the embedded browser cannot acquire exclusive access to its cache folder, because another SyncTrayzor instance is running in a different location.</comment>
    </data>
    <data name="ViewerView_CefCacheLocked_Title" xml:space="preserve">
 -    <value>Conflicting SyncTrayzor processes detected</value>
-+    <value>Conflicting Simpul processes detected</value>
++    <value>Conflicting Pairthing processes detected</value>
      <comment>Title of the window when the ViewerView_CefCacheLocked message is displayed</comment>
    </data>
  </root>
 diff --git a/src/SyncTrayzor/Services/AutostartProvider.cs b/src/SyncTrayzor/Services/AutostartProvider.cs
-index 76156d1..e5bfce9 100644
+index 76156d1..8abad15 100644
 --- a/src/SyncTrayzor/Services/AutostartProvider.cs
 +++ b/src/SyncTrayzor/Services/AutostartProvider.cs
 @@ -1,4 +1,4 @@
@@ -737,12 +1677,12 @@ index 76156d1..e5bfce9 100644
      {
          private static readonly Logger logger = LogManager.GetCurrentClassLogger();
 -        private const string applicationName = "SyncTrayzor";
-+        private const string applicationName = "Simpul";
++        private const string applicationName = "Pairthing";
          private const string runPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
          private const string runPathWithHive = @"HKEY_CURRENT_USER\" + runPath;
          // Matches 'SyncTrayzor' and 'SyncTrayzor (n)' (where n is a digit)
 diff --git a/src/SyncTrayzor/Services/Config/AppSettings.cs b/src/SyncTrayzor/Services/Config/AppSettings.cs
-index 59eeebb..f43b0bb 100644
+index 59eeebb..ac1a41e 100644
 --- a/src/SyncTrayzor/Services/Config/AppSettings.cs
 +++ b/src/SyncTrayzor/Services/Config/AppSettings.cs
 @@ -1,4 +1,4 @@
@@ -757,7 +1697,7 @@ index 59eeebb..f43b0bb 100644
  
 -        public string UpdateApiUrl { get; set; } = "http://synctrayzor.antonymale.co.uk/version-check";
 -        public string HomepageUrl { get; set; } = "http://github.com/GermanCoding/SyncTrayzor";
-+        public string UpdateApiUrl { get; set; } = ""; // Simpul: update checker off
++        public string UpdateApiUrl { get; set; } = ""; // Pairthing: update checker off
 +        public string HomepageUrl { get; set; } = "https://github.com/ppicurug/simpul";
          public int DirectoryWatcherBackoffMilliseconds { get; set; } = 2000;
          public int DirectoryWatcherFolderExistenceCheckMilliseconds { get; set; } = 3000;
@@ -786,7 +1726,7 @@ index 804a65c..2dbd7e3 100644
              DefaultSyncthingPath = String.IsNullOrWhiteSpace(pathConfiguration.SyncthingPath) ?
                  null :
 diff --git a/src/SyncTrayzor/Services/Config/Configuration.cs b/src/SyncTrayzor/Services/Config/Configuration.cs
-index a0836d9..d5d249c 100644
+index a0836d9..2362b51 100644
 --- a/src/SyncTrayzor/Services/Config/Configuration.cs
 +++ b/src/SyncTrayzor/Services/Config/Configuration.cs
 @@ -90,10 +90,10 @@ namespace SyncTrayzor.Services.Config
@@ -794,11 +1734,11 @@ index a0836d9..d5d249c 100644
              SyncthingCommandLineFlags = new List<string>();
              SyncthingEnvironmentalVariables = new EnvironmentalVariableCollection();
 -            SyncthingDenyUpgrade = false;
-+            SyncthingDenyUpgrade = true; // Simpul: core must not self-upgrade
++            SyncthingDenyUpgrade = true; // Pairthing: core must not self-upgrade
              SyncthingPriorityLevel = SyncthingPriorityLevel.Normal;
              Folders = new List<FolderConfiguration>();
 -            NotifyOfNewVersions = true;
-+            NotifyOfNewVersions = false; // Simpul: update checker off
++            NotifyOfNewVersions = false; // Pairthing: update checker off
              ObfuscateDeviceIDs = true;
              LatestNotifiedVersion = null;
              UseComputerCulture = true;
@@ -822,7 +1762,7 @@ index 77394e0..95cf896 100644
          private readonly IConfigurationProvider configurationProvider;
          private readonly IProcessStartProvider processStartProvider;
 diff --git a/src/SyncTrayzor/Services/Ipc/IpcCommsClientFactory.cs b/src/SyncTrayzor/Services/Ipc/IpcCommsClientFactory.cs
-index 22ff148..5ecd59f 100644
+index 22ff148..1f99b9c 100644
 --- a/src/SyncTrayzor/Services/Ipc/IpcCommsClientFactory.cs
 +++ b/src/SyncTrayzor/Services/Ipc/IpcCommsClientFactory.cs
 @@ -1,4 +1,4 @@
@@ -836,12 +1776,12 @@ index 22ff148..5ecd59f 100644
              var ourLocation = Environment.ProcessPath!;
              var ourProcess = Process.GetCurrentProcess();
 -            var processes = Process.GetProcessesByName("SyncTrayzor");
-+            var processes = Process.GetProcessesByName("Simpul");
++            var processes = Process.GetProcessesByName("Pairthing");
              logger.Debug("Checking for other SyncTrayzor processes");
              foreach (var process in processes)
              {
 diff --git a/src/SyncTrayzor/SyncTrayzor.csproj b/src/SyncTrayzor/SyncTrayzor.csproj
-index ea0b664..12a623c 100644
+index ea0b664..7431754 100644
 --- a/src/SyncTrayzor/SyncTrayzor.csproj
 +++ b/src/SyncTrayzor/SyncTrayzor.csproj
 @@ -1,4 +1,4 @@
@@ -855,9 +1795,9 @@ index ea0b664..12a623c 100644
          <RuntimeIdentifier>win-$([System.String]::Copy('$(NETCoreSdkRuntimeIdentifier)').Split('-')[1])</RuntimeIdentifier>
          <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
 -        <AssemblyName>SyncTrayzor</AssemblyName>
-+        <AssemblyName>Simpul</AssemblyName>
-+        <Product>Simpul</Product>
-+        <AssemblyTitle>Simpul</AssemblyTitle>
++        <AssemblyName>Pairthing</AssemblyName>
++        <Product>Pairthing</Product>
++        <AssemblyTitle>Pairthing</AssemblyTitle>
          <Copyright>Copyright © Antony Male 2015</Copyright>
          <ApplicationIcon>Icons\default.ico</ApplicationIcon>
          <ApplicationManifest>app.manifest</ApplicationManifest>
